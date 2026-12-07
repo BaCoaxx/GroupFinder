@@ -82,8 +82,8 @@ def _group_block(group: Group) -> str:
     st_emoji = STATUS_EMOJI.get(group.status, "❓")
     st_label = STATUS_LABEL.get(group.status, group.status.value)
     lines = [
-        f"### {cat_emoji}  {group.title}",
-        f"{st_emoji} {st_label}",
+        f"## {cat_emoji}  {group.title}\n",
+        f"{st_emoji} {st_label}\n",
         f"**When**\n{_fmt_dt_short(group.event_datetime_utc)}",
         f"**Players**\n{_players_short(group)}",
     ]

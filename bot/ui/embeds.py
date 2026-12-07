@@ -25,7 +25,7 @@ CATEGORY_COLORS = {
 
 CATEGORY_EMOJI = {
     "PvE":      "⚔️",
-    "PvP":      "🔴",
+    "PvP":      "🗡️",
     "Farming":  "🌾",
     "Missions": "📜",
     "Dungeons": "🏰",
@@ -82,7 +82,7 @@ def _group_block(group: Group) -> str:
     st_emoji = STATUS_EMOJI.get(group.status, "❓")
     st_label = STATUS_LABEL.get(group.status, group.status.value)
     lines = [
-        f"{cat_emoji}  {group.title}",
+        f"### {cat_emoji}  {group.title}",
         f"{st_emoji} {st_label}",
         f"**When**\n{_fmt_dt_short(group.event_datetime_utc)}",
         f"**Players**\n{_players_short(group)}",

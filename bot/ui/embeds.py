@@ -11,7 +11,7 @@ The active design is selected via the BOARD_DESIGN environment variable.
 
 import discord
 from datetime import datetime, timezone
-from typing import List
+from typing import List, Optional
 
 from ..models import Group, GroupStatus
 
@@ -151,13 +151,16 @@ def _group_field(group: Group, design: str) -> tuple[str, str]:
 
 # ── Board embed builders ──────────────────────────────────────────────────────
 
-def build_board_embeds(groups: List[Group], design: str = "modern") -> List[discord.Embed]:
+def build_board_embeds(
+    groups: List[Group],
+    design: str = "modern",
+    icon_url: Optional[str] = None,
+) -> List[discord.Embed]:
     palette = _palette(design)
     now_ts = datetime.now(timezone.utc)
 
     if not groups:
         embed = discord.Embed(
-            title="📋  GROUP FINDER",
             description=(
                 "**No active groups right now.**\n\n"
                 "Use `/findgroup` to create one and recruit members for your activity.\n"
@@ -166,6 +169,7 @@ def build_board_embeds(groups: List[Group], design: str = "modern") -> List[disc
             color=palette["header"],
             timestamp=now_ts,
         )
+        embed.set_author(name="📋  GROUP FINDER", icon_url=icon_url)
         embed.set_footer(text="Group Finder  ·  Use /findgroup to get started")
         return [embed]
 
@@ -177,22 +181,16 @@ def build_board_embeds(groups: List[Group], design: str = "modern") -> List[disc
     total = len(groups)
 
     for page_idx, page_groups in enumerate(pages):
-        if page_idx == 0:
-            title = "📋  GROUP FINDER"
-            desc = (
-                f"**{total} active {'group' if total == 1 else 'groups'}**  ·  "
-                "Use `/joingroup` to sign up"
-            )
-        else:
-            title = f"📋  GROUP FINDER  (continued)"
-            desc = ""
+        desc = f"**{total} active {'group' if total == 1 else 'groups'}**" if page_idx == 0 else ""
 
         embed = discord.Embed(
-            title=title,
             description=desc,
             color=palette["header"],
             timestamp=now_ts if page_idx == 0 else None,
         )
+
+        author_name = "📋  GROUP FINDER" if page_idx == 0 else "📋  GROUP FINDER  (continued)"
+        embed.set_author(name=author_name, icon_url=icon_url)
 
         for group in page_groups:
             field_name, field_value = _group_field(group, design)

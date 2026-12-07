@@ -12,6 +12,8 @@ Responsibilities:
 
 import asyncio
 import logging
+from pathlib import Path
+
 import discord
 from discord.ext import commands, tasks
 
@@ -22,8 +24,11 @@ from ..ui.views import BoardView
 
 logger = logging.getLogger(__name__)
 
-BOARD_MSG_KEY = "board_message_id"
+BOARD_MSG_KEY  = "board_message_id"
+BOARD_ICON_KEY = "board_icon_url"
 REFRESH_INTERVAL = 300  # seconds between periodic safety refreshes
+
+ICON_PATH = Path(__file__).parent.parent / "assets" / "icon.jpg"
 
 
 class BoardCog(commands.Cog, name="BoardCog"):
@@ -75,13 +80,15 @@ class BoardCog(commands.Cog, name="BoardCog"):
                 return
 
         groups = await self.db.get_active_groups()
-        embeds = build_board_embeds(groups, design=self.config.board_design)
+        icon_url = await self.db.get_config(BOARD_ICON_KEY)
+        embeds = build_board_embeds(groups, design=self.config.board_design, icon_url=icon_url)
         view = BoardView()
 
         message_id_str = await self.db.get_config(BOARD_MSG_KEY)
         if message_id_str:
             try:
                 message = await channel.fetch_message(int(message_id_str))
+                # Don't pass attachments — Discord preserves the existing icon attachment
                 await message.edit(embeds=embeds, view=view)
                 logger.debug("Board message updated (id=%s).", message_id_str)
                 return
@@ -93,9 +100,26 @@ class BoardCog(commands.Cog, name="BoardCog"):
             except discord.HTTPException as exc:
                 logger.warning("Failed to edit board message: %s", exc)
 
-        # Create a new board message
+        # Create a new board message, uploading the icon if available
         try:
-            message = await channel.send(embeds=embeds, view=view)
+            if ICON_PATH.exists():
+                # Use attachment:// reference on initial send so Discord hosts it
+                embeds_with_attach = build_board_embeds(
+                    groups,
+                    design=self.config.board_design,
+                    icon_url="attachment://gf_icon.jpg",
+                )
+                message = await channel.send(
+                    embeds=embeds_with_attach,
+                    view=view,
+                    file=discord.File(str(ICON_PATH), filename="gf_icon.jpg"),
+                )
+                # Cache the permanent CDN URL so future edits don't re-upload
+                if message.attachments:
+                    await self.db.set_config(BOARD_ICON_KEY, message.attachments[0].url)
+            else:
+                message = await channel.send(embeds=embeds, view=view)
+
             await self.db.set_config(BOARD_MSG_KEY, str(message.id))
             logger.info("New board message created (id=%d).", message.id)
         except discord.Forbidden:

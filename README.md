@@ -156,11 +156,11 @@ git push -u origin main
 
 ### Step 3 — Add a Persistent Volume
 
-The SQLite database must survive deployments.
+This step is required. Events live in a SQLite file, and the Discord board is only a display of that file. Railway replaces the container disk on every deploy, so without a volume the file is created empty and every current event disappears. Deleting the old board posts does not bring them back.
 
 1. In your Railway service → **Volumes** tab → **Add Volume**.
 2. Set the mount path to `/data`.
-3. This volume persists across all future deploys and restarts.
+3. Leave `DATABASE_PATH` unset, or set it to `/data/bgw_groups.db`. The file is stored on the volume and survives deploys and restarts.
 
 ### Step 4 — Set environment variables
 
@@ -198,7 +198,7 @@ Synced N application command(s) to guild ...
 | `DISCORD_TOKEN` | *(required)* | Bot token |
 | `DISCORD_GUILD_ID` | *(required)* | Server ID |
 | `GROUP_FINDER_CHANNEL_ID` | *(required)* | Board channel ID |
-| `DATABASE_PATH` | `/data/bgw_groups.db` | SQLite file path |
+| `DATABASE_PATH` | `/data/bgw_groups.db` | SQLite file path. On Railway this must sit on a volume mounted at `/data`, or events are wiped on deploy |
 | `REMINDER_MINUTES` | `15` | DM reminder lead time |
 | `AUTO_COMPLETE_HOURS` | `4` | Hours after STARTED → COMPLETED |
 | `RETENTION_DAYS` | `30` | Days before purging old records |

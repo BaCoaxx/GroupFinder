@@ -103,18 +103,46 @@ class Database:
         self._lock = asyncio.Lock()
 
     async def connect(self):
+        existed = os.path.exists(self.path)
         db_dir = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(db_dir, exist_ok=True)
-        self._conn = await aiosqlite.connect(self.path)
+        try:
+            self._conn = await aiosqlite.connect(self.path)
+        except Exception:
+            logger.critical(
+                "Could not open the database at %s. "
+                "DATABASE_PATH must be a file such as /data/bgw_groups.db, "
+                "and the bot must be able to write that directory.",
+                self.path,
+            )
+            raise
         self._conn.row_factory = aiosqlite.Row
         await self._conn.execute("PRAGMA journal_mode=WAL")
         await self._conn.execute("PRAGMA foreign_keys=ON")
         await self._conn.executescript(SCHEMA)
         await self._conn.commit()
-        logger.info("Database connected at %s", self.path)
+        async with self._conn.execute(
+            """SELECT COUNT(*) FROM groups
+               WHERE status IN ('OPEN', 'FULL', 'READY', 'STARTED')"""
+        ) as cur:
+            row = await cur.fetchone()
+            active = row[0]
+        if existed:
+            logger.info(
+                "Database connected at %s (%d active groups).",
+                self.path,
+                active,
+            )
+        else:
+            logger.warning(
+                "Database file did not exist and was created empty at %s. "
+                "Previous events were not carried over.",
+                self.path,
+            )
 
     async def close(self):
         if self._conn:
+            await self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             await self._conn.close()
             self._conn = None
 

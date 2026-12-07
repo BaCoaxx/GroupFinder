@@ -9,16 +9,14 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy source
+# Copy source. The image stays root so the entrypoint can chown the volume;
+# the script then drops to botuser before the bot starts.
 COPY bot/ ./bot/
-
-# Persistent volume mount point
-RUN mkdir -p /data && chown botuser:botuser /data
-
-USER botuser
+COPY entrypoint.sh /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh && mkdir -p /data && chown botuser:botuser /data
 
 # Health check — just confirms the process is alive
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
     CMD python -c "import sys; sys.exit(0)"
 
-CMD ["python", "-m", "bot.main"]
+CMD ["/app/entrypoint.sh"]

@@ -2,6 +2,7 @@
 
 import discord
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Optional, Tuple
 
@@ -10,26 +11,29 @@ logger = logging.getLogger(__name__)
 
 def parse_datetime_utc(value: str) -> Optional[datetime]:
     """
-    Accept common UTC date-time formats:
-      YYYY-MM-DD HH:MM
-      YYYY-MM-DD HH:MM:SS
-      DD/MM/YYYY HH:MM
-    Returns a timezone-aware UTC datetime, or None on failure.
+    Accept HH:MM DD-MM in 24-hour UTC, for example 20:00 15-01.
+    The year is this UTC year when that moment is still ahead, otherwise next year.
+    Returns a timezone-aware UTC datetime, or None when the text or the day is invalid.
+    A valid day that is not in the future is still returned so the caller can reject it.
     """
-    value = value.strip()
-    formats = [
-        "%Y-%m-%d %H:%M",
-        "%Y-%m-%d %H:%M:%S",
-        "%d/%m/%Y %H:%M",
-        "%d/%m/%Y %H:%M:%S",
-    ]
-    for fmt in formats:
+    match = re.fullmatch(r"(\d{1,2}):(\d{2})\s+(\d{1,2})-(\d{1,2})", value.strip())
+    if not match:
+        return None
+    hour, minute, day, month = (int(part) for part in match.groups())
+    if hour > 23 or minute > 59 or not 1 <= month <= 12 or not 1 <= day <= 31:
+        return None
+
+    now = datetime.now(timezone.utc)
+    parsed = None
+    for year in (now.year, now.year + 1):
         try:
-            dt = datetime.strptime(value, fmt)
-            return dt.replace(tzinfo=timezone.utc)
+            dt = datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
         except ValueError:
             continue
-    return None
+        if dt > now:
+            return dt
+        parsed = dt
+    return parsed
 
 
 def parse_players(value: str) -> Tuple[Optional[int], Optional[int]]:
@@ -63,9 +67,9 @@ class CreateGroupModal(discord.ui.Modal):
             required=True,
         )
         self.datetime_input = discord.ui.TextInput(
-            label="Date & Time (UTC)",
-            placeholder="YYYY-MM-DD HH:MM  e.g. 2025-01-15 20:00",
-            max_length=25,
+            label="Time & Date (UTC)",
+            placeholder="HH:MM DD-MM  e.g. 20:00 15-01",
+            max_length=14,
             required=True,
         )
         self.players_input = discord.ui.TextInput(
@@ -101,7 +105,7 @@ class CreateGroupModal(discord.ui.Modal):
         event_dt = parse_datetime_utc(self.datetime_input.value)
         if not event_dt:
             await interaction.followup.send(
-                "❌  Invalid date/time format. Please use `YYYY-MM-DD HH:MM`  (UTC).",
+                "❌  Invalid date/time. Use `HH:MM DD-MM` (24-hour UTC), for example `20:00 15-01`.",
                 ephemeral=True,
             )
             return
@@ -167,7 +171,7 @@ class CreateGroupModal(discord.ui.Modal):
 
         from .embeds import group_created_embed
         await interaction.followup.send(
-            embed=group_created_embed(group, self.config.board_design),
+            embed=group_created_embed(group),
             ephemeral=True,
         )
 
@@ -197,9 +201,10 @@ class EditGroupModal(discord.ui.Modal):
             required=True,
         )
         self.datetime_input = discord.ui.TextInput(
-            label="Date & Time (UTC)",
-            default=group.event_datetime_utc.strftime("%Y-%m-%d %H:%M"),
-            max_length=25,
+            label="Time & Date (UTC)",
+            placeholder="HH:MM DD-MM  e.g. 20:00 15-01",
+            default=group.event_datetime_utc.strftime("%H:%M %d-%m"),
+            max_length=14,
             required=True,
         )
         self.players_input = discord.ui.TextInput(
@@ -238,7 +243,7 @@ class EditGroupModal(discord.ui.Modal):
         event_dt = parse_datetime_utc(self.datetime_input.value)
         if not event_dt:
             await interaction.followup.send(
-                "❌  Invalid date/time format. Use `YYYY-MM-DD HH:MM` (UTC).",
+                "❌  Invalid date/time. Use `HH:MM DD-MM` (24-hour UTC), for example `20:00 15-01`.",
                 ephemeral=True,
             )
             return
@@ -341,7 +346,7 @@ class CancelGroupModal(discord.ui.Modal):
 
         # Notify all members
         from .embeds import cancellation_embed
-        cancel_embed = cancellation_embed(self.group, reason, self.config.board_design)
+        cancel_embed = cancellation_embed(self.group, reason)
 
         member_ids = await self.db.get_member_discord_ids(self.group.id)
         for uid in member_ids:

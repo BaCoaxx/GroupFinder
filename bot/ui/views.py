@@ -95,7 +95,7 @@ class GroupFinderHubView(discord.ui.View):
 
         groups = await self.db.get_user_active_groups(interaction.user.id)
         from .embeds import mygroups_embed
-        embed = mygroups_embed(groups, interaction.user.display_name, self.config.board_design)
+        embed = mygroups_embed(groups, interaction.user.display_name)
 
         if not groups:
             await interaction.edit_original_response(content="", embed=embed, view=None)
@@ -216,7 +216,7 @@ class GroupSelect(discord.ui.Select):
 
         from .embeds import group_joined_embed
         await interaction.followup.send(
-            embed=group_joined_embed(group, self.config.board_design),
+            embed=group_joined_embed(group),
             ephemeral=True,
         )
 
@@ -283,7 +283,7 @@ class MyGroupSelect(discord.ui.Select):
         is_owner = guild is not None and guild.owner_id == self.user_id
 
         from .embeds import group_detail_embed
-        embed = group_detail_embed(group, member_ids, self.config.board_design)
+        embed = group_detail_embed(group, member_ids)
         view = GroupActionView(group, self.user_id, is_creator, is_owner, self.db, self.config)
         await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 

@@ -172,7 +172,6 @@ In Railway → your service → **Variables** tab, add:
 | `DISCORD_GUILD_ID` | Your server's numeric ID |
 | `GROUP_FINDER_CHANNEL_ID` | Your board channel's numeric ID |
 | `DATABASE_PATH` | `/data/bgw_groups.db` *(default)* |
-| `BOARD_DESIGN` | `modern` / `dark` / `colorful` |
 
 ### Step 5 — Deploy
 
@@ -200,24 +199,9 @@ Synced N application command(s) to guild ...
 | `DISCORD_GUILD_ID` | *(required)* | Server ID |
 | `GROUP_FINDER_CHANNEL_ID` | *(required)* | Board channel ID |
 | `DATABASE_PATH` | `/data/bgw_groups.db` | SQLite file path |
-| `BOARD_DESIGN` | `modern` | `modern` / `dark` / `colorful` |
 | `REMINDER_MINUTES` | `15` | DM reminder lead time |
 | `AUTO_COMPLETE_HOURS` | `4` | Hours after STARTED → COMPLETED |
 | `RETENTION_DAYS` | `30` | Days before purging old records |
-
----
-
-## Visual Designs
-
-Three board designs are available via `BOARD_DESIGN`:
-
-| Value | Style | Accent colour |
-|---|---|---|
-| `modern` | Clean, minimal, Discord-native feel | Blurple `#5865F2` |
-| `dark` | Polished, professional, gold accents | Amber `#FFB703` |
-| `colorful` | Vibrant, gaming-forward | Coral `#FF6B6B` |
-
-Change `BOARD_DESIGN` in Railway Variables and redeploy to switch styles.
 
 ---
 
@@ -234,7 +218,7 @@ Change `BOARD_DESIGN` in Railway Variables and redeploy to switch styles.
 │   │   ├── group_commands.py# /findgroup, /joingroup, /mygroups, /groupinfo
 │   │   └── task_cog.py      # Reminders, lifecycle, purge background tasks
 │   └── ui/
-│       ├── embeds.py        # Embed builders (3 designs)
+│       ├── embeds.py        # Embed builders
 │       ├── modals.py        # Discord modals (create, edit, cancel)
 │       └── views.py         # Discord views, buttons, selects
 ├── Dockerfile

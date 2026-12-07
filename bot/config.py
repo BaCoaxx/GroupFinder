@@ -12,9 +12,6 @@ class Config:
         self.database_path: str = os.environ.get("DATABASE_PATH", "/data/bgw_groups.db")
         self.timezone: str = os.environ.get("TIMEZONE", "UTC")
 
-        # Design: "modern" | "dark" | "colorful"
-        self.board_design: str = os.environ.get("BOARD_DESIGN", "modern")
-
         # Minutes before event to send reminder
         self.reminder_minutes: int = int(os.environ.get("REMINDER_MINUTES", "15"))
 

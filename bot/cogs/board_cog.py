@@ -73,13 +73,12 @@ class BoardCog(commands.Cog, name="BoardCog"):
         if icon_url is None:
             icon_url = await self.db.get_config(BOARD_ICON_KEY)
 
-        embeds = build_board_embeds(groups, design=self.config.board_design, icon_url=icon_url)
+        embeds = build_board_embeds(groups, icon_url=icon_url)
 
         try:
             if icon_url is None and ICON_PATH.exists():
                 embeds_with_attach = build_board_embeds(
                     groups,
-                    design=self.config.board_design,
                     icon_url="attachment://gf_icon.jpg",
                 )
                 message = await channel.send(
@@ -144,7 +143,7 @@ class BoardCog(commands.Cog, name="BoardCog"):
                 await self.db.remove_board_message(channel_id)
                 return
 
-        embeds = build_board_embeds(groups, design=self.config.board_design, icon_url=icon_url)
+        embeds = build_board_embeds(groups, icon_url=icon_url)
 
         try:
             message = await channel.fetch_message(message_id)

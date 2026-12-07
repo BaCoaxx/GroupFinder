@@ -154,7 +154,7 @@ class GroupCommands(commands.Cog, name="GroupCommands"):
 
     async def start_mygroups(self, interaction: discord.Interaction):
         groups = await self.db.get_user_active_groups(interaction.user.id)
-        embed = mygroups_embed(groups, interaction.user.display_name, self.config.board_design)
+        embed = mygroups_embed(groups, interaction.user.display_name)
 
         if not groups:
             await interaction.response.send_message(embed=embed, ephemeral=True)
@@ -186,5 +186,5 @@ class GroupCommands(commands.Cog, name="GroupCommands"):
 
         member_ids = await self.db.get_member_discord_ids(group_id)
         from ..ui.embeds import group_detail_embed
-        embed = group_detail_embed(group, member_ids, self.config.board_design)
+        embed = group_detail_embed(group, member_ids)
         await interaction.response.send_message(embed=embed, ephemeral=True)

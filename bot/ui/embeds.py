@@ -1,13 +1,4 @@
-"""
-Embed builders for the Group Finder board.
-
-Three visual design styles are implemented:
-  "modern"   – Clean, minimal, Discord blurple accent
-  "dark"     – Polished professional, gold/amber accents
-  "colorful" – Contemporary gaming, vibrant per-category colours
-
-The active design is selected via the BOARD_DESIGN environment variable.
-"""
+"""Embed builders for the Group Finder board and its notifications."""
 
 import discord
 from datetime import datetime, timezone
@@ -15,31 +6,13 @@ from typing import List, Optional
 
 from ..models import Group, GroupStatus
 
-# ── Design palettes ──────────────────────────────────────────────────────────
+# ── Colours ──────────────────────────────────────────────────────────────────
 
-DESIGNS = {
-    "modern": {
-        "header":  0x5865F2,  # Discord blurple
-        "success": 0x57F287,  # Green
-        "warning": 0xFEE75C,  # Yellow
-        "danger":  0xED4245,  # Red
-        "neutral": 0x99AAB5,  # Grey
-    },
-    "dark": {
-        "header":  0xFFB703,  # Amber / gold
-        "success": 0x00B4D8,  # Cyan
-        "warning": 0xFFB703,  # Amber
-        "danger":  0xE63946,  # Red
-        "neutral": 0x4A4E69,  # Muted purple
-    },
-    "colorful": {
-        "header":  0xFF6B6B,  # Coral
-        "success": 0x06D6A0,  # Teal
-        "warning": 0xFFD166,  # Yellow
-        "danger":  0xEF476F,  # Pink
-        "neutral": 0x118AB2,  # Blue
-    },
-}
+ACCENT = 0x5865F2   # Header
+SUCCESS = 0x57F287
+WARNING = 0xFEE75C
+DANGER = 0xED4245
+NEUTRAL = 0x99AAB5
 
 CATEGORY_COLORS = {
     "PvE":      0x57F287,
@@ -79,12 +52,8 @@ STATUS_LABEL = {
     GroupStatus.EXPIRED:   "Expired",
 }
 
-GROUPS_PER_EMBED = 5   # max groups displayed per embed
-MAX_EMBEDS = 10        # Discord allows up to 10 embeds per message
-
-
-def _palette(design: str) -> dict:
-    return DESIGNS.get(design, DESIGNS["modern"])
+# Header plus nine event cards is Discord's limit of 10 embeds per message.
+MAX_EVENT_CARDS = 9
 
 
 def _fmt_dt(dt: datetime) -> str:
@@ -95,68 +64,40 @@ def _fmt_dt_short(dt: datetime) -> str:
     return dt.strftime("%d %b · %H:%M UTC")
 
 
-def _player_line(group: Group) -> str:
+def _players_short(group: Group) -> str:
     if group.maximum_players:
-        bar = f"{group.member_count}/{group.maximum_players}"
+        count = f"{group.member_count}/{group.maximum_players} joined"
     else:
-        bar = f"{group.member_count} joined"
-
+        count = f"{group.member_count} joined"
+    line = f"{count} · min {group.minimum_players}"
     if group.member_count < group.minimum_players:
         needed = group.minimum_players - group.member_count
-        bar += f"  *(need {needed} more to meet minimum)*"
-    return bar
+        line += f" · {needed} more needed"
+    return line
 
 
-# ── Per-group field builder ───────────────────────────────────────────────────
-
-def _group_field(group: Group, design: str) -> tuple[str, str]:
+def _event_card(group: Group) -> discord.Embed:
     cat_emoji = CATEGORY_EMOJI.get(group.category, "🎮")
-    st_emoji  = STATUS_EMOJI.get(group.status, "❓")
-    st_label  = STATUS_LABEL.get(group.status, group.status.value)
-
-    desc = group.description
-    if len(desc) > 90:
-        desc = desc[:87] + "…"
-
-    if design == "dark":
-        name = f"◈  {group.title}"
-        value = (
-            f"`{cat_emoji} {group.category}`  ·  `🕐 {_fmt_dt_short(group.event_datetime_utc)}`\n"
-            f"**Players:** {_player_line(group)}  ·  **Min:** {group.minimum_players}\n"
-            f"**Status:** {st_emoji} {st_label}"
-        )
-        if desc:
-            value += f"\n> {desc}"
-    elif design == "colorful":
-        name = f"{cat_emoji}  **{group.title}**"
-        value = (
-            f"🕐 `{_fmt_dt_short(group.event_datetime_utc)}`\n"
-            f"👥 {_player_line(group)} · 🎯 min {group.minimum_players}\n"
-            f"{st_emoji} **{st_label}**"
-        )
-        if desc:
-            value += f"\n*{desc}*"
-    else:  # modern (default)
-        name = f"**{group.title}**"
-        value = (
-            f"{cat_emoji} **{group.category}**  ·  🕐 {_fmt_dt_short(group.event_datetime_utc)}\n"
-            f"👥 **Players:** {_player_line(group)}  ·  **Min:** {group.minimum_players}\n"
-            f"{st_emoji} **Status:** {st_label}"
-        )
-        if desc:
-            value += f"\n*{desc}*"
-
-    return name, value
+    st_emoji = STATUS_EMOJI.get(group.status, "❓")
+    st_label = STATUS_LABEL.get(group.status, group.status.value)
+    card = discord.Embed(
+        title=f"{cat_emoji}  {group.title}",
+        color=CATEGORY_COLORS.get(group.category, ACCENT),
+    )
+    card.add_field(name="When", value=_fmt_dt_short(group.event_datetime_utc), inline=True)
+    card.add_field(name="Players", value=_players_short(group), inline=True)
+    card.add_field(name="Status", value=f"{st_emoji} {st_label}", inline=True)
+    if group.description:
+        card.add_field(name="Details", value=group.description, inline=False)
+    return card
 
 
 # ── Board embed builders ──────────────────────────────────────────────────────
 
 def build_board_embeds(
     groups: List[Group],
-    design: str = "modern",
     icon_url: Optional[str] = None,
 ) -> List[discord.Embed]:
-    palette = _palette(design)
     now_ts = datetime.now(timezone.utc)
 
     if not groups:
@@ -166,58 +107,38 @@ def build_board_embeds(
                 "Use `/findgroup` to create one and recruit members for your activity.\n"
                 "Groups will appear here automatically once created."
             ),
-            color=palette["header"],
+            color=ACCENT,
             timestamp=now_ts,
         )
-        embed.set_author(name="📋  GROUP FINDER", icon_url=icon_url)
-        embed.set_footer(text="Group Finder  ·  Use /findgroup to get started")
+        embed.set_author(name="Group Finder", icon_url=icon_url)
+        embed.set_footer(text="Use /findgroup to get started")
         return [embed]
 
-    # Split groups into pages of GROUPS_PER_EMBED
-    pages = [groups[i : i + GROUPS_PER_EMBED] for i in range(0, len(groups), GROUPS_PER_EMBED)]
-    pages = pages[:MAX_EMBEDS]  # safety cap
-
-    embeds: List[discord.Embed] = []
+    shown = groups[:MAX_EVENT_CARDS]
     total = len(groups)
+    count_line = f"**{total} active {'group' if total == 1 else 'groups'}**"
+    if total > len(shown):
+        count_line += f"\nShowing the next {len(shown)}."
 
-    for page_idx, page_groups in enumerate(pages):
-        desc = f"**{total} active {'group' if total == 1 else 'groups'}**" if page_idx == 0 else ""
+    header = discord.Embed(
+        description=count_line,
+        color=ACCENT,
+        timestamp=now_ts,
+    )
+    header.set_author(name="Group Finder", icon_url=icon_url)
+    header.set_footer(text="Last updated")
 
-        embed = discord.Embed(
-            description=desc,
-            color=palette["header"],
-            timestamp=now_ts if page_idx == 0 else None,
-        )
-
-        author_name = "📋  GROUP FINDER" if page_idx == 0 else "📋  GROUP FINDER  (continued)"
-        embed.set_author(name=author_name, icon_url=icon_url)
-
-        for group in page_groups:
-            field_name, field_value = _group_field(group, design)
-            embed.add_field(name=field_name, value=field_value, inline=False)
-            embed.add_field(name="\u200b", value="\u200b", inline=False)  # visual spacer
-
-        if len(pages) > 1:
-            embed.set_footer(
-                text=f"Group Finder  ·  Page {page_idx + 1}/{len(pages)}  ·  Last updated"
-            )
-        else:
-            embed.set_footer(text="Group Finder  ·  Last updated")
-
-        embeds.append(embed)
-
-    return embeds
+    return [header, *(_event_card(group) for group in shown)]
 
 
 # ── Confirmation / notification embeds ───────────────────────────────────────
 
-def group_created_embed(group: Group, design: str = "modern") -> discord.Embed:
-    palette = _palette(design)
+def group_created_embed(group: Group) -> discord.Embed:
     cat_emoji = CATEGORY_EMOJI.get(group.category, "🎮")
     embed = discord.Embed(
         title="✅  Group Created",
         description=f"**{group.title}** has been added to the Group Finder board.",
-        color=palette["success"],
+        color=SUCCESS,
     )
     embed.add_field(name="Activity", value=f"{cat_emoji} {group.category}", inline=True)
     embed.add_field(name="Time", value=_fmt_dt(group.event_datetime_utc), inline=True)
@@ -235,13 +156,12 @@ def group_created_embed(group: Group, design: str = "modern") -> discord.Embed:
     return embed
 
 
-def group_joined_embed(group: Group, design: str = "modern") -> discord.Embed:
-    palette = _palette(design)
+def group_joined_embed(group: Group) -> discord.Embed:
     cat_emoji = CATEGORY_EMOJI.get(group.category, "🎮")
     embed = discord.Embed(
         title="✅  Joined Group",
         description=f"You have joined **{group.title}**.",
-        color=palette["success"],
+        color=SUCCESS,
     )
     embed.add_field(name="Activity", value=f"{cat_emoji} {group.category}", inline=True)
     embed.add_field(name="Time", value=_fmt_dt(group.event_datetime_utc), inline=True)
@@ -254,19 +174,18 @@ def group_left_embed(group: Group) -> discord.Embed:
     return discord.Embed(
         title="👋  Left Group",
         description=f"You have left **{group.title}**.",
-        color=0x99AAB5,
+        color=NEUTRAL,
     )
 
 
-def reminder_embed(group: Group, design: str = "modern") -> discord.Embed:
-    palette = _palette(design)
+def reminder_embed(group: Group) -> discord.Embed:
     cat_emoji = CATEGORY_EMOJI.get(group.category, "🎮")
     embed = discord.Embed(
         title="⏰  Group Starting Soon",
         description=(
             f"**{group.title}** is starting in approximately 15 minutes!"
         ),
-        color=palette["warning"],
+        color=WARNING,
     )
     embed.add_field(name="Activity", value=f"{cat_emoji} {group.category}", inline=True)
     embed.add_field(name="Start Time", value=_fmt_dt(group.event_datetime_utc), inline=True)
@@ -279,12 +198,11 @@ def reminder_embed(group: Group, design: str = "modern") -> discord.Embed:
     return embed
 
 
-def cancellation_embed(group: Group, reason: str, design: str = "modern") -> discord.Embed:
-    palette = _palette(design)
+def cancellation_embed(group: Group, reason: str) -> discord.Embed:
     embed = discord.Embed(
         title="❌  Group Cancelled",
         description=f"**{group.title}** has been cancelled.",
-        color=palette["danger"],
+        color=DANGER,
     )
     embed.add_field(name="Reason", value=reason, inline=False)
     embed.add_field(
@@ -295,25 +213,23 @@ def cancellation_embed(group: Group, reason: str, design: str = "modern") -> dis
     return embed
 
 
-def mygroups_embed(groups: List[Group], username: str, design: str = "modern") -> discord.Embed:
-    palette = _palette(design)
+def mygroups_embed(groups: List[Group], username: str) -> discord.Embed:
     if not groups:
         return discord.Embed(
             title="📂  My Groups",
             description="You are not currently in any active groups.\nUse `/findgroup` to create one or `/joingroup` to join one.",
-            color=palette["neutral"],
+            color=NEUTRAL,
         )
 
     embed = discord.Embed(
         title="📂  My Groups",
         description=f"**{len(groups)} active {'group' if len(groups) == 1 else 'groups'}** for {username}",
-        color=palette["header"],
+        color=ACCENT,
     )
     for group in groups:
         cat_emoji = CATEGORY_EMOJI.get(group.category, "🎮")
-        st_emoji  = STATUS_EMOJI.get(group.status, "❓")
-        st_label  = STATUS_LABEL.get(group.status, group.status.value)
-        is_creator = ""  # caller marks this via title
+        st_emoji = STATUS_EMOJI.get(group.status, "❓")
+        st_label = STATUS_LABEL.get(group.status, group.status.value)
         if group.maximum_players:
             players = f"{group.member_count}/{group.maximum_players}"
         else:
@@ -330,11 +246,10 @@ def mygroups_embed(groups: List[Group], username: str, design: str = "modern") -
     return embed
 
 
-def group_detail_embed(group: Group, members: list, design: str = "modern") -> discord.Embed:
-    palette = _palette(design)
+def group_detail_embed(group: Group, members: list) -> discord.Embed:
     cat_emoji = CATEGORY_EMOJI.get(group.category, "🎮")
-    st_emoji  = STATUS_EMOJI.get(group.status, "❓")
-    st_label  = STATUS_LABEL.get(group.status, group.status.value)
+    st_emoji = STATUS_EMOJI.get(group.status, "❓")
+    st_label = STATUS_LABEL.get(group.status, group.status.value)
 
     if group.maximum_players:
         players = f"{group.member_count}/{group.maximum_players}"
@@ -343,7 +258,7 @@ def group_detail_embed(group: Group, members: list, design: str = "modern") -> d
 
     embed = discord.Embed(
         title=f"{cat_emoji}  {group.title}",
-        color=CATEGORY_COLORS.get(group.category, palette["header"]),
+        color=CATEGORY_COLORS.get(group.category, ACCENT),
     )
     embed.add_field(name="Activity", value=group.category, inline=True)
     embed.add_field(name="Status", value=f"{st_emoji} {st_label}", inline=True)

@@ -74,7 +74,7 @@ class TaskCog(commands.Cog, name="TaskCog"):
                     await self.db.mark_reminder_sent(row[5])  # member_id
                 continue
 
-            embed = reminder_embed(group, self.config.board_design)
+            embed = reminder_embed(group)
 
             for row in members:
                 member_id = row[5]
@@ -153,7 +153,7 @@ class TaskCog(commands.Cog, name="TaskCog"):
                 await board_cog.schedule_board_update()
 
     async def _notify_cancellation(self, group, reason: str):
-        embed = cancellation_embed(group, reason, self.config.board_design)
+        embed = cancellation_embed(group, reason)
         member_ids = await self.db.get_member_discord_ids(group.id)
         for uid in member_ids:
             try:

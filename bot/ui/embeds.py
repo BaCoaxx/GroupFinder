@@ -69,7 +69,7 @@ def _players_short(group: Group) -> str:
         count = f"{group.member_count}/{group.maximum_players} joined"
     else:
         count = f"{group.member_count} joined"
-    line = f"{count} · min {group.minimum_players}"
+    line = f"{count} · Min {group.minimum_players}"
     if group.member_count < group.minimum_players:
         needed = group.minimum_players - group.member_count
         line += f" · {needed} more needed"
@@ -80,15 +80,15 @@ def _event_card(group: Group) -> discord.Embed:
     cat_emoji = CATEGORY_EMOJI.get(group.category, "🎮")
     st_emoji = STATUS_EMOJI.get(group.status, "❓")
     st_label = STATUS_LABEL.get(group.status, group.status.value)
-    card = discord.Embed(
-        title=f"{cat_emoji}  {group.title}",
-        color=CATEGORY_COLORS.get(group.category, ACCENT),
-    )
+    card = discord.Embed(color=CATEGORY_COLORS.get(group.category, ACCENT))
+    card.add_field(name="Group", value=f"{cat_emoji}  {group.title}", inline=False)
     card.add_field(name="When", value=_fmt_dt_short(group.event_datetime_utc), inline=True)
-    card.add_field(name="Players", value=_players_short(group), inline=True)
     card.add_field(name="Status", value=f"{st_emoji} {st_label}", inline=True)
+    card.add_field(name="Players", value=_players_short(group), inline=False)
     if group.description:
         card.add_field(name="Details", value=group.description, inline=False)
+    if group.location:
+        card.add_field(name="Notes", value=group.location, inline=False)
     return card
 
 

@@ -100,6 +100,11 @@ class CreateGroupModal(discord.ui.Modal):
 
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=True)
+        if interaction.message is not None:
+            try:
+                await interaction.message.delete()
+            except discord.HTTPException:
+                pass
 
         # ── Validate date/time ──
         event_dt = parse_datetime_utc(self.datetime_input.value)

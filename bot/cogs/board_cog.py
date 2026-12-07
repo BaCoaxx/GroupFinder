@@ -24,10 +24,10 @@ from ..ui.embeds import build_board_embeds
 
 logger = logging.getLogger(__name__)
 
-BOARD_ICON_KEY   = "board_icon_url"
+AVATAR_KEY = "avatar_applied"
 REFRESH_INTERVAL = 300  # seconds between periodic safety refreshes
 
-ICON_PATH = Path(__file__).parent.parent / "assets" / "icon.jpg"
+ICON_PATH = Path(__file__).parent.parent / "assets" / "icon.png"
 
 
 class BoardCog(commands.Cog, name="BoardCog"):
@@ -58,6 +58,25 @@ class BoardCog(commands.Cog, name="BoardCog"):
         self._dirty = False
         await self._do_update()
 
+    def _icon_url(self) -> Optional[str]:
+        user = self.bot.user
+        if user is None:
+            return None
+        return user.display_avatar.url
+
+    async def _ensure_avatar(self):
+        """Apply the emblem as the bot avatar once, then reuse that URL."""
+        if await self.db.get_config(AVATAR_KEY) == "1":
+            return
+        if not ICON_PATH.exists() or self.bot.user is None:
+            return
+        try:
+            await self.bot.user.edit(avatar=ICON_PATH.read_bytes())
+            await self.db.set_config(AVATAR_KEY, "1")
+            logger.info("Bot avatar set from %s.", ICON_PATH.name)
+        except discord.HTTPException:
+            logger.exception("Could not set the bot avatar")
+
     async def post_board_to_channel(
         self,
         channel: discord.TextChannel,
@@ -71,25 +90,12 @@ class BoardCog(commands.Cog, name="BoardCog"):
         if groups is None:
             groups = await self.db.get_active_groups()
         if icon_url is None:
-            icon_url = await self.db.get_config(BOARD_ICON_KEY)
+            icon_url = self._icon_url()
 
         embeds = build_board_embeds(groups, icon_url=icon_url)
 
         try:
-            if icon_url is None and ICON_PATH.exists():
-                embeds_with_attach = build_board_embeds(
-                    groups,
-                    icon_url="attachment://gf_icon.jpg",
-                )
-                message = await channel.send(
-                    embeds=embeds_with_attach,
-                    file=discord.File(str(ICON_PATH), filename="gf_icon.jpg"),
-                )
-                if message.attachments:
-                    await self.db.set_config(BOARD_ICON_KEY, message.attachments[0].url)
-            else:
-                message = await channel.send(embeds=embeds)
-
+            message = await channel.send(embeds=embeds)
             await self.db.set_board_message(channel.id, message.id)
             logger.info("Board posted in channel %d (message id=%d).", channel.id, message.id)
             return True
@@ -109,7 +115,7 @@ class BoardCog(commands.Cog, name="BoardCog"):
             await self._do_update()
 
     async def _do_update(self):
-        icon_url = await self.db.get_config(BOARD_ICON_KEY)
+        icon_url = self._icon_url()
         groups   = await self.db.get_active_groups()
         boards   = await self.db.get_all_board_messages()
 
@@ -147,8 +153,7 @@ class BoardCog(commands.Cog, name="BoardCog"):
 
         try:
             message = await channel.fetch_message(message_id)
-            # No view — board is display-only; existing attachments are preserved automatically
-            await message.edit(embeds=embeds)
+            await message.edit(embeds=embeds, attachments=[])
             logger.debug("Board updated in channel %d.", channel_id)
             return
         except discord.NotFound:
@@ -177,6 +182,7 @@ class BoardCog(commands.Cog, name="BoardCog"):
         await self.bot.wait_until_ready()
         await asyncio.sleep(2)
         try:
+            await self._ensure_avatar()
             # Migrate legacy board_message_id key (from pre-multi-channel era)
             old_msg_id = await self.db.get_config("board_message_id")
             if old_msg_id:

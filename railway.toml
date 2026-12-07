@@ -1,0 +1,22 @@
+[build]
+builder = "DOCKERFILE"
+
+[deploy]
+startCommand = "python -m bot.main"
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
+healthcheckPath = ""
+
+# ── Notes ─────────────────────────────────────────────────────────────────────
+#
+# 1. Add a Persistent Volume in Railway (Volumes → Add Volume → mount at /data).
+#    This ensures the SQLite database survives deployments and restarts.
+#
+# 2. Set environment variables in Railway → Variables:
+#      DISCORD_TOKEN
+#      DISCORD_GUILD_ID
+#      GROUP_FINDER_CHANNEL_ID
+#
+# 3. For GitHub auto-deploy:
+#    Connect your GitHub repo in Railway → Settings → Source → GitHub.
+#    Every push to the deployment branch will trigger a new build and deploy.

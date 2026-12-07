@@ -1,0 +1,35 @@
+import os
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+class Config:
+    def __init__(self):
+        self.discord_token: str = self._require("DISCORD_TOKEN")
+        self.guild_id: int = int(self._require("DISCORD_GUILD_ID"))
+        self.group_finder_channel_id: int = int(self._require("GROUP_FINDER_CHANNEL_ID"))
+        self.database_path: str = os.environ.get("DATABASE_PATH", "/data/bgw_groups.db")
+        self.timezone: str = os.environ.get("TIMEZONE", "UTC")
+
+        # Design: "modern" | "dark" | "colorful"
+        self.board_design: str = os.environ.get("BOARD_DESIGN", "modern")
+
+        # Minutes before event to send reminder
+        self.reminder_minutes: int = int(os.environ.get("REMINDER_MINUTES", "15"))
+
+        # Hours after STARTED before auto-marking COMPLETED
+        self.auto_complete_hours: int = int(os.environ.get("AUTO_COMPLETE_HOURS", "4"))
+
+        # Days to retain finished/cancelled groups in DB before purge
+        self.retention_days: int = int(os.environ.get("RETENTION_DAYS", "30"))
+
+    @staticmethod
+    def _require(key: str) -> str:
+        value = os.environ.get(key)
+        if not value:
+            raise ValueError(
+                f"Required environment variable {key!r} is not set. "
+                "Check your Railway variables or .env file."
+            )
+        return value

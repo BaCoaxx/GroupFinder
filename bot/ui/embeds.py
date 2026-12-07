@@ -52,8 +52,9 @@ STATUS_LABEL = {
     GroupStatus.EXPIRED:   "Expired",
 }
 
-# Header plus nine event cards is Discord's limit of 10 embeds per message.
-MAX_EVENT_CARDS = 9
+# One embed holds every group. Discord caps a description at 4096 characters.
+_MAX_DESCRIPTION = 4096
+_RULE = "─" * 24
 
 
 def _fmt_dt(dt: datetime) -> str:
@@ -76,20 +77,23 @@ def _players_short(group: Group) -> str:
     return line
 
 
-def _event_card(group: Group) -> discord.Embed:
+def _group_block(group: Group) -> str:
     cat_emoji = CATEGORY_EMOJI.get(group.category, "🎮")
     st_emoji = STATUS_EMOJI.get(group.status, "❓")
     st_label = STATUS_LABEL.get(group.status, group.status.value)
-    card = discord.Embed(color=CATEGORY_COLORS.get(group.category, ACCENT))
-    card.add_field(name="Group", value=f"{cat_emoji}  {group.title}", inline=False)
-    card.add_field(name="When", value=_fmt_dt_short(group.event_datetime_utc), inline=True)
-    card.add_field(name="Status", value=f"{st_emoji} {st_label}", inline=True)
-    card.add_field(name="Players", value=_players_short(group), inline=False)
+    lines = [
+        f"**Group**\n{cat_emoji}  {group.title}",
+        (
+            f"**When**  {_fmt_dt_short(group.event_datetime_utc)}"
+            f"    **Status**  {st_emoji} {st_label}"
+        ),
+        f"**Players**  {_players_short(group)}",
+    ]
     if group.description:
-        card.add_field(name="Details", value=group.description, inline=False)
+        lines.append(f"**Details**  {group.description}")
     if group.location:
-        card.add_field(name="Notes", value=group.location, inline=False)
-    return card
+        lines.append(f"**Notes**  {group.location}")
+    return "\n".join(lines)
 
 
 # ── Board embed builders ──────────────────────────────────────────────────────
@@ -114,21 +118,27 @@ def build_board_embeds(
         embed.set_footer(text="Use /findgroup to get started")
         return [embed]
 
-    shown = groups[:MAX_EVENT_CARDS]
     total = len(groups)
     count_line = f"**{total} active {'group' if total == 1 else 'groups'}**"
-    if total > len(shown):
-        count_line += f"\nShowing the next {len(shown)}."
+    blocks = []
+    for group in groups:
+        block = _group_block(group)
+        candidate = "\n\n".join([count_line, *blocks, block])
+        if len(candidate) > _MAX_DESCRIPTION - 80:
+            break
+        blocks.append(block)
 
-    header = discord.Embed(
-        description=count_line,
+    if len(blocks) < total:
+        count_line += f"\nShowing the next {len(blocks)}."
+
+    embed = discord.Embed(
+        description=count_line + "\n\n" + f"\n{_RULE}\n\n".join(blocks),
         color=ACCENT,
         timestamp=now_ts,
     )
-    header.set_author(name="Group Finder", icon_url=icon_url)
-    header.set_footer(text="Last updated")
-
-    return [header, *(_event_card(group) for group in shown)]
+    embed.set_author(name="Group Finder", icon_url=icon_url)
+    embed.set_footer(text="Last updated")
+    return [embed]
 
 
 # ── Confirmation / notification embeds ───────────────────────────────────────

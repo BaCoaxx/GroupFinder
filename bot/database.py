@@ -42,6 +42,11 @@ CREATE TABLE IF NOT EXISTS bot_config (
     value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS board_messages (
+    channel_id INTEGER PRIMARY KEY,
+    message_id INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_groups_status   ON groups(status);
 CREATE INDEX IF NOT EXISTS idx_groups_datetime ON groups(event_datetime_utc);
 CREATE INDEX IF NOT EXISTS idx_members_group   ON group_members(group_id);
@@ -466,3 +471,25 @@ class Database:
                 (cutoff,),
             )
             await self.conn.commit()
+
+    # ── Board messages (multi-channel) ───────────────────────────────────────
+
+    async def get_all_board_messages(self) -> List[Tuple[int, int]]:
+        """Return all (channel_id, message_id) pairs for active board embeds."""
+        async with self.conn.execute(
+            "SELECT channel_id, message_id FROM board_messages"
+        ) as cur:
+            return [(r[0], r[1]) for r in await cur.fetchall()]
+
+    async def set_board_message(self, channel_id: int, message_id: int):
+        await self.conn.execute(
+            "INSERT OR REPLACE INTO board_messages (channel_id, message_id) VALUES (?, ?)",
+            (channel_id, message_id),
+        )
+        await self.conn.commit()
+
+    async def remove_board_message(self, channel_id: int):
+        await self.conn.execute(
+            "DELETE FROM board_messages WHERE channel_id = ?", (channel_id,)
+        )
+        await self.conn.commit()

@@ -26,7 +26,6 @@ from .database import Database
 from .cogs.board_cog import BoardCog
 from .cogs.group_commands import GroupCommands
 from .cogs.task_cog import TaskCog
-from .ui.views import BoardView
 
 # ── Logging setup ────────────────────────────────────────────────────────────
 
@@ -62,9 +61,6 @@ class GroupFinderBot(commands.Bot):
     async def setup_hook(self):
         """Called once after login, before on_ready. Load cogs and sync commands."""
         await self.db.connect()
-
-        # Register the persistent board view before syncing commands
-        self.add_view(BoardView())
 
         # Load cogs
         await self.add_cog(BoardCog(self, self.db, self.config))

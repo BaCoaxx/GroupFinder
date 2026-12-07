@@ -1,8 +1,19 @@
 """
-GroupCommands cog — slash commands: /findgroup, /joingroup, /mygroups.
+GroupCommands cog — slash commands.
 
-Each command also has a matching start_* method that the BoardView buttons call,
-so the button and slash command paths share the same logic.
+/groupfinder  — ephemeral hub menu (Create / Join / My Groups).
+                Only the caller sees it. The board in the channel is
+                a separate read-only display with no buttons.
+
+/showlist     — post the auto-updating board in the current channel.
+                The board is a plain embed with no interactive components.
+                Every channel that has had /showlist run will receive
+                automatic updates whenever groups change.
+
+/findgroup    — shortcut: go straight to Create Group.
+/joingroup    — shortcut: go straight to Join Group.
+/mygroups     — shortcut: go straight to My Groups.
+/groupinfo    — show full details and roster for a group by ID.
 """
 
 import logging
@@ -13,7 +24,7 @@ from discord.ext import commands
 from ..database import Database
 from ..config import Config
 from ..models import GroupStatus
-from ..ui.views import CategorySelectView, GroupSelectView, MyGroupsView
+from ..ui.views import CategorySelectView, GroupSelectView, MyGroupsView, GroupFinderHubView
 from ..ui.embeds import mygroups_embed
 
 logger = logging.getLogger(__name__)
@@ -25,11 +36,63 @@ class GroupCommands(commands.Cog, name="GroupCommands"):
         self.db = db
         self.config = config
 
-    # ── /findgroup ───────────────────────────────────────────────────────────
+    # ── /groupfinder  (hub) ──────────────────────────────────────────────────
+
+    @app_commands.command(
+        name="groupfinder",
+        description="Open the Group Finder menu (only you can see it).",
+    )
+    @app_commands.guild_only()
+    async def groupfinder(self, interaction: discord.Interaction):
+        """
+        Sends an ephemeral hub with three buttons:
+          Create Group · Join Group · My Groups
+        The board in the channel is untouched.
+        """
+        view = GroupFinderHubView(db=self.db, config=self.config)
+        await interaction.response.send_message(
+            "**Group Finder**\nWhat would you like to do?",
+            view=view,
+            ephemeral=True,
+        )
+
+    # ── /showlist  (post the board) ──────────────────────────────────────────
+
+    @app_commands.command(
+        name="showlist",
+        description="Post the live Group Finder board in this channel.",
+    )
+    @app_commands.guild_only()
+    async def showlist(self, interaction: discord.Interaction):
+        """
+        Posts a plain, button-free board embed in the current channel.
+        It will update automatically whenever groups change, just like the
+        main board in the designated Group Finder channel.
+        """
+        await interaction.response.defer(ephemeral=True, thinking=True)
+
+        board_cog = interaction.client.cogs.get("BoardCog")
+        if not board_cog:
+            await interaction.followup.send("❌  Board service unavailable.", ephemeral=True)
+            return
+
+        success = await board_cog.post_board_to_channel(interaction.channel)
+        if success:
+            await interaction.followup.send(
+                "✅  Group Finder board posted. It will update automatically.",
+                ephemeral=True,
+            )
+        else:
+            await interaction.followup.send(
+                "❌  Could not post the board. Check that I have permission to send messages here.",
+                ephemeral=True,
+            )
+
+    # ── /findgroup  (shortcut) ───────────────────────────────────────────────
 
     @app_commands.command(
         name="findgroup",
-        description="Create a new group and post it to the Group Finder board.",
+        description="Create a new group (shortcut for /groupfinder → Create Group).",
     )
     @app_commands.guild_only()
     async def findgroup(self, interaction: discord.Interaction):
@@ -38,16 +101,16 @@ class GroupCommands(commands.Cog, name="GroupCommands"):
     async def start_findgroup(self, interaction: discord.Interaction):
         view = CategorySelectView(db=self.db, config=self.config)
         await interaction.response.send_message(
-            "**Create a Group**\nFirst, select the activity category:",
+            "**Create a Group**\nSelect the activity category:",
             view=view,
             ephemeral=True,
         )
 
-    # ── /joingroup ───────────────────────────────────────────────────────────
+    # ── /joingroup  (shortcut) ───────────────────────────────────────────────
 
     @app_commands.command(
         name="joingroup",
-        description="Browse and join an active group.",
+        description="Join an existing group (shortcut for /groupfinder → Join Group).",
     )
     @app_commands.guild_only()
     async def joingroup(self, interaction: discord.Interaction):
@@ -55,22 +118,19 @@ class GroupCommands(commands.Cog, name="GroupCommands"):
 
     async def start_joingroup(self, interaction: discord.Interaction):
         groups = await self.db.get_active_groups()
-
-        # Filter out full groups or groups user is already in
-        joinable = []
-        for g in groups:
-            if g.status == GroupStatus.FULL:
-                continue
-            if g.status == GroupStatus.STARTED:
-                continue
-            if await self.db.is_member(g.id, interaction.user.id):
-                continue
-            joinable.append(g)
+        user_group_ids = {
+            g.id for g in await self.db.get_user_active_groups(interaction.user.id)
+        }
+        joinable = [
+            g for g in groups
+            if g.status not in {GroupStatus.FULL, GroupStatus.STARTED}
+            and g.id not in user_group_ids
+        ]
 
         if not joinable:
             await interaction.response.send_message(
                 "There are no groups available to join right now.\n"
-                "Use `/findgroup` to create one!",
+                "Use `/groupfinder` → **Create Group** to start one!",
                 ephemeral=True,
             )
             return
@@ -82,11 +142,11 @@ class GroupCommands(commands.Cog, name="GroupCommands"):
             ephemeral=True,
         )
 
-    # ── /mygroups ────────────────────────────────────────────────────────────
+    # ── /mygroups  (shortcut) ────────────────────────────────────────────────
 
     @app_commands.command(
         name="mygroups",
-        description="View and manage the groups you are in or have created.",
+        description="View and manage your groups (shortcut for /groupfinder → My Groups).",
     )
     @app_commands.guild_only()
     async def mygroups(self, interaction: discord.Interaction):
@@ -108,11 +168,11 @@ class GroupCommands(commands.Cog, name="GroupCommands"):
         )
         await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
-    # ── /groupinfo (bonus utility) ────────────────────────────────────────────
+    # ── /groupinfo ────────────────────────────────────────────────────────────
 
     @app_commands.command(
         name="groupinfo",
-        description="Show full details and roster for a specific group by ID.",
+        description="Show full details and roster for a group by ID.",
     )
     @app_commands.guild_only()
     @app_commands.describe(group_id="The numeric ID shown on the Group Finder board")

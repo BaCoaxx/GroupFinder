@@ -32,12 +32,18 @@ class Config:
         else:
             path = "/data/bgw_groups.db"
 
+        path = path.rstrip("/\\")
+        # A volume mount path was given instead of a database file.
+        if not path.endswith(".db"):
+            path = path + "/bgw_groups.db"
+
         on_railway = bool(os.environ.get("RAILWAY_ENVIRONMENT"))
         if on_railway and not volume:
             logger.critical(
                 "No Railway volume is attached. Events are stored in SQLite and "
                 "will be wiped on the next deploy. Add a volume mounted at /data."
             )
+        logger.info("Using database file %s", path)
         return path
 
     @staticmethod

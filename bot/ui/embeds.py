@@ -43,7 +43,7 @@ STATUS_EMOJI = {
 }
 
 STATUS_LABEL = {
-    GroupStatus.OPEN:      "Recruiting",
+    GroupStatus.OPEN:      "Available",
     GroupStatus.FULL:      "Full",
     GroupStatus.READY:     "Ready to go",
     GroupStatus.STARTED:   "In progress",
@@ -82,17 +82,15 @@ def _group_block(group: Group) -> str:
     st_emoji = STATUS_EMOJI.get(group.status, "❓")
     st_label = STATUS_LABEL.get(group.status, group.status.value)
     lines = [
-        f"**Group**\n{cat_emoji}  {group.title}",
-        (
-            f"**When**  {_fmt_dt_short(group.event_datetime_utc)}"
-            f"    **Status**  {st_emoji} {st_label}"
-        ),
-        f"**Players**  {_players_short(group)}",
+        f"{cat_emoji}  {group.title}",
+        f"{st_emoji} {st_label}",
+        f"**When**\n{_fmt_dt_short(group.event_datetime_utc)}",
+        f"**Players**\n{_players_short(group)}",
     ]
     if group.description:
-        lines.append(f"**Details**  {group.description}")
+        lines.append(f"**Details**\n{group.description}")
     if group.location:
-        lines.append(f"**Notes**  {group.location}")
+        lines.append(f"**Notes**\n{group.location}")
     return "\n".join(lines)
 
 

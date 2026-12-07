@@ -90,7 +90,7 @@ def _group_block(group: Group) -> str:
         lines.append(f"**Details**\n{group.description}")
     if group.location:
         lines.append(f"**Notes**\n{group.location}")
-    lines.append(f"**Status**\n{st_emoji} {st_label}")
+    lines.append(f"**Status**\n{st_emoji} {st_label}\n")
     return "\n".join(lines)
 
 

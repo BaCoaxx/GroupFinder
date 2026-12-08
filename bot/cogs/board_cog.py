@@ -1,8 +1,10 @@
 """
 BoardCog — manages persistent Group Finder board messages.
 
-The board is a plain embed with no interactive components.
-Buttons live separately in the ephemeral /groupfinder hub.
+Each board is one message, edited in place. It lists every category, three
+events per page, earliest start time first. Previous and Next update that
+same message. The category filter lives only on the private /groupfinder
+dashboard.
 
 Supports multiple channels:
   - The main configured channel always has a board (posted on startup).
@@ -13,7 +15,7 @@ Supports multiple channels:
 import asyncio
 import logging
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Optional
 
 import discord
 from discord.ext import commands, tasks
@@ -21,6 +23,7 @@ from discord.ext import commands, tasks
 from ..database import Database
 from ..config import Config
 from ..ui.embeds import build_board_embeds
+from ..ui.views import PublicBoardView
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +40,14 @@ class BoardCog(commands.Cog, name="BoardCog"):
         self.config = config
         self._dirty = False
         self._update_task: asyncio.Task | None = None
+        self._pages: dict[int, int] = {}
+        self._lock = asyncio.Lock()
         self.periodic_refresh.start()
+
+    async def cog_load(self):
+        # Keeps Previous / Next working after a restart. Message edits register
+        # their own copy of the view for the current page.
+        self.bot.add_view(PublicBoardView(listener=True))
 
     def cog_unload(self):
         self.periodic_refresh.cancel()
@@ -92,10 +102,12 @@ class BoardCog(commands.Cog, name="BoardCog"):
         if icon_url is None:
             icon_url = self._icon_url()
 
-        embeds = build_board_embeds(groups, icon_url=icon_url)
+        rendered = build_board_embeds(groups, icon_url=icon_url, page=0)
+        view = PublicBoardView(page=rendered.page, total_pages=rendered.total_pages)
 
         try:
-            message = await channel.send(embeds=embeds)
+            message = await channel.send(embeds=rendered.embeds, view=view)
+            self._pages[message.id] = rendered.page
             await self.db.set_board_message(channel.id, message.id)
             logger.info("Board posted in channel %d (message id=%d).", channel.id, message.id)
             return True
@@ -149,24 +161,74 @@ class BoardCog(commands.Cog, name="BoardCog"):
                 await self.db.remove_board_message(channel_id)
                 return
 
-        embeds = build_board_embeds(groups, icon_url=icon_url)
+        recreate = False
+        async with self._lock:
+            page = self._pages.get(message_id, 0)
+            rendered = build_board_embeds(groups, icon_url=icon_url, page=page)
+            self._pages[message_id] = rendered.page
+            view = PublicBoardView(page=rendered.page, total_pages=rendered.total_pages)
+
+            try:
+                message = await channel.fetch_message(message_id)
+                await message.edit(embeds=rendered.embeds, view=view, attachments=[])
+                logger.debug("Board updated in channel %d (page %d).", channel_id, rendered.page + 1)
+                return
+            except discord.NotFound:
+                logger.info("Board message deleted in channel %d — recreating.", channel_id)
+                self._pages.pop(message_id, None)
+                recreate = True
+            except discord.Forbidden:
+                logger.error("Cannot edit board in channel %d.", channel_id)
+                return
+            except discord.HTTPException as exc:
+                logger.warning("Edit failed in channel %d: %s", channel_id, exc)
+                return
+
+        if recreate:
+            await self.post_board_to_channel(channel, groups, icon_url)
+
+    async def turn_page(self, interaction: discord.Interaction, delta: int):
+        """Move one public board message to the previous or next page."""
+        message = interaction.message
+        if message is None:
+            try:
+                if not interaction.response.is_done():
+                    await interaction.response.send_message(
+                        "This board message is no longer available.",
+                        ephemeral=True,
+                    )
+            except discord.HTTPException as exc:
+                logger.warning("Could not report a missing board message: %s", exc)
+            return
 
         try:
-            message = await channel.fetch_message(message_id)
-            await message.edit(embeds=embeds, attachments=[])
-            logger.debug("Board updated in channel %d.", channel_id)
-            return
-        except discord.NotFound:
-            logger.info("Board message deleted in channel %d — recreating.", channel_id)
-        except discord.Forbidden:
-            logger.error("Cannot edit board in channel %d.", channel_id)
-            return
+            if not interaction.response.is_done():
+                await interaction.response.defer()
+        except discord.InteractionResponded:
+            pass
         except discord.HTTPException as exc:
-            logger.warning("Edit failed in channel %d: %s", channel_id, exc)
+            logger.warning("Could not acknowledge board page turn: %s", exc)
             return
 
-        # Recreate the message in this channel
-        await self.post_board_to_channel(channel, groups, icon_url)
+        try:
+            async with self._lock:
+                groups = await self.db.get_active_groups()
+                current = self._pages.get(message.id, 0)
+                rendered = build_board_embeds(
+                    groups,
+                    icon_url=self._icon_url(),
+                    page=current + delta,
+                )
+                self._pages[message.id] = rendered.page
+                view = PublicBoardView(page=rendered.page, total_pages=rendered.total_pages)
+                await interaction.edit_original_response(embeds=rendered.embeds, view=view)
+        except discord.NotFound:
+            logger.info("Board message %s disappeared during a page turn.", message.id)
+            self._pages.pop(message.id, None)
+        except discord.HTTPException as exc:
+            logger.warning("Board page update failed: %s", exc)
+        except Exception:
+            logger.exception("Unexpected error while turning the board page")
 
     # ── Periodic safety refresh ───────────────────────────────────────────────
 

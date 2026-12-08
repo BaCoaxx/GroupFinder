@@ -51,14 +51,56 @@ def parse_players(value: str) -> Tuple[Optional[int], Optional[int]]:
         return None, None
 
 
+async def _defer_modal(interaction: discord.Interaction) -> bool:
+    """Acknowledge a modal submit so the original message can be edited."""
+    if interaction.response.is_done():
+        return True
+    try:
+        await interaction.response.defer()
+        return True
+    except discord.HTTPException as exc:
+        logger.warning("Could not acknowledge modal submit: %s", exc)
+        return False
+
+
+def _modal_context(modal, interaction: discord.Interaction):
+    from .paging import DashboardState
+
+    state = modal.state or DashboardState()
+    owner_id = modal.owner_id or interaction.user.id
+    return state, owner_id
+
+
+async def _report_modal_error(interaction: discord.Interaction, content: str) -> None:
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(content, ephemeral=True)
+        else:
+            await interaction.response.send_message(content, ephemeral=True)
+    except discord.HTTPException:
+        logger.warning("Could not report a modal error to the user.")
+
+
+async def _show_modal_result(modal, interaction: discord.Interaction, **kwargs) -> bool:
+    from .views import _stop, edit_or_followup
+
+    ok = await edit_or_followup(interaction, **kwargs)
+    if ok:
+        _stop(getattr(modal, "source_view", None))
+    return ok
+
+
 class CreateGroupModal(discord.ui.Modal):
     """Five-field modal for creating a group. Category is set before opening."""
 
-    def __init__(self, category: str, db, config):
+    def __init__(self, category: str, db, config, state=None, owner_id=None, source_view=None):
         super().__init__(title=f"Create {category} Group", timeout=300)
         self.category = category
         self.db = db
         self.config = config
+        self.state = state
+        self.owner_id = owner_id
+        self.source_view = source_view
 
         self.title_input = discord.ui.TextInput(
             label="Group Title",
@@ -99,49 +141,45 @@ class CreateGroupModal(discord.ui.Modal):
         self.add_item(self.location_input)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        if interaction.message is not None:
-            try:
-                await interaction.message.delete()
-            except discord.HTTPException:
-                pass
+        if not await _defer_modal(interaction):
+            return
 
         # ── Validate date/time ──
         event_dt = parse_datetime_utc(self.datetime_input.value)
         if not event_dt:
-            await interaction.followup.send(
+            await self._show_form_error(
+                interaction,
                 "❌  Invalid date/time. Use `HH:MM DD-MM` (24-hour UTC), for example `20:00 15-01`.",
-                ephemeral=True,
             )
             return
 
         if event_dt <= datetime.now(timezone.utc):
-            await interaction.followup.send(
+            await self._show_form_error(
+                interaction,
                 "❌  The event time must be in the future.",
-                ephemeral=True,
             )
             return
 
         # ── Validate players ──
         min_p, max_p = parse_players(self.players_input.value)
         if min_p is None:
-            await interaction.followup.send(
+            await self._show_form_error(
+                interaction,
                 "❌  Invalid player count. Use `4` for minimum only, or `4/8` for min/max.",
-                ephemeral=True,
             )
             return
 
         if min_p < 1:
-            await interaction.followup.send(
+            await self._show_form_error(
+                interaction,
                 "❌  Minimum players must be at least 1.",
-                ephemeral=True,
             )
             return
 
         if max_p is not None and max_p < min_p:
-            await interaction.followup.send(
+            await self._show_form_error(
+                interaction,
                 "❌  Maximum players cannot be less than minimum players.",
-                ephemeral=True,
             )
             return
 
@@ -163,9 +201,9 @@ class CreateGroupModal(discord.ui.Modal):
             group = await self.db.get_group(group_id)
         except Exception as exc:
             logger.exception("Error creating group")
-            await interaction.followup.send(
+            await self._show_form_error(
+                interaction,
                 f"❌  An error occurred while creating the group: {exc}",
-                ephemeral=True,
             )
             return
 
@@ -175,29 +213,41 @@ class CreateGroupModal(discord.ui.Modal):
             await board_cog.schedule_board_update()
 
         from .embeds import group_created_embed
-        await interaction.followup.send(
-            embed=group_created_embed(group),
-            ephemeral=True,
+        from .views import ResultView
+
+        state, owner_id = _modal_context(self, interaction)
+        view = ResultView(self.db, self.config, state, owner_id, destination="home")
+        await _show_modal_result(
+            self,
+            interaction,
+            content=None,
+            embeds=[group_created_embed(group)],
+            view=view,
         )
+
+    async def _show_form_error(self, interaction: discord.Interaction, content: str):
+        from .views import CategorySelectView
+
+        state, owner_id = _modal_context(self, interaction)
+        view = CategorySelectView(self.db, self.config, state, owner_id)
+        await _show_modal_result(self, interaction, content=content, embeds=[], view=view)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception):
         logger.exception("Modal error in CreateGroupModal")
-        try:
-            await interaction.response.send_message(
-                "❌  Something went wrong. Please try again.", ephemeral=True
-            )
-        except discord.InteractionResponded:
-            pass
+        await _report_modal_error(interaction, "❌  Something went wrong. Please try again.")
 
 
 class EditGroupModal(discord.ui.Modal):
     """Modal for editing an existing group's details."""
 
-    def __init__(self, group, db, config):
+    def __init__(self, group, db, config, state=None, owner_id=None, source_view=None):
         super().__init__(title=f"Edit: {group.title[:40]}", timeout=300)
         self.group = group
         self.db = db
         self.config = config
+        self.state = state
+        self.owner_id = owner_id
+        self.source_view = source_view
 
         self.title_input = discord.ui.TextInput(
             label="Group Title",
@@ -243,36 +293,28 @@ class EditGroupModal(discord.ui.Modal):
         self.add_item(self.location_input)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True, thinking=True)
+        if not await _defer_modal(interaction):
+            return
 
         event_dt = parse_datetime_utc(self.datetime_input.value)
         if not event_dt:
-            await interaction.followup.send(
+            await self._show_back(
+                interaction,
                 "❌  Invalid date/time. Use `HH:MM DD-MM` (24-hour UTC), for example `20:00 15-01`.",
-                ephemeral=True,
             )
             return
 
         if event_dt <= datetime.now(timezone.utc):
-            await interaction.followup.send(
-                "❌  The event time must be in the future.",
-                ephemeral=True,
-            )
+            await self._show_back(interaction, "❌  The event time must be in the future.")
             return
 
         min_p, max_p = parse_players(self.players_input.value)
         if min_p is None:
-            await interaction.followup.send(
-                "❌  Invalid player count format.",
-                ephemeral=True,
-            )
+            await self._show_back(interaction, "❌  Invalid player count format.")
             return
 
         if max_p is not None and max_p < min_p:
-            await interaction.followup.send(
-                "❌  Maximum players cannot be less than minimum.",
-                ephemeral=True,
-            )
+            await self._show_back(interaction, "❌  Maximum players cannot be less than minimum.")
             return
 
         try:
@@ -294,38 +336,41 @@ class EditGroupModal(discord.ui.Modal):
                 await self.db.conn.commit()
         except Exception as exc:
             logger.exception("Error editing group")
-            await interaction.followup.send(
-                f"❌  Error updating group: {exc}", ephemeral=True
-            )
+            await self._show_back(interaction, f"❌  Error updating group: {exc}")
             return
 
         board_cog = interaction.client.cogs.get("BoardCog")
         if board_cog:
             await board_cog.schedule_board_update()
 
-        await interaction.followup.send(
+        await self._show_back(
+            interaction,
             f"✅  **{self.title_input.value.strip()}** has been updated.",
-            ephemeral=True,
         )
+
+    async def _show_back(self, interaction: discord.Interaction, content: str):
+        from .views import ResultView
+
+        state, owner_id = _modal_context(self, interaction)
+        view = ResultView(self.db, self.config, state, owner_id, destination="mygroups")
+        await _show_modal_result(self, interaction, content=content, embeds=[], view=view)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception):
         logger.exception("Modal error in EditGroupModal")
-        try:
-            await interaction.response.send_message(
-                "❌  Something went wrong. Please try again.", ephemeral=True
-            )
-        except discord.InteractionResponded:
-            pass
+        await _report_modal_error(interaction, "❌  Something went wrong. Please try again.")
 
 
 class CancelGroupModal(discord.ui.Modal):
     """Single-field modal for capturing a cancellation reason."""
 
-    def __init__(self, group, db, config):
+    def __init__(self, group, db, config, state=None, owner_id=None, source_view=None):
         super().__init__(title=f"Cancel: {group.title[:40]}", timeout=120)
         self.group = group
         self.db = db
         self.config = config
+        self.state = state
+        self.owner_id = owner_id
+        self.source_view = source_view
 
         self.reason_input = discord.ui.TextInput(
             label="Cancellation Reason",
@@ -337,7 +382,8 @@ class CancelGroupModal(discord.ui.Modal):
         self.add_item(self.reason_input)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True, thinking=True)
+        if not await _defer_modal(interaction):
+            return
 
         from ..models import GroupStatus
         reason = self.reason_input.value.strip()
@@ -346,7 +392,7 @@ class CancelGroupModal(discord.ui.Modal):
             await self.db.set_group_status(self.group.id, GroupStatus.CANCELLED, reason)
         except Exception as exc:
             logger.exception("Error cancelling group")
-            await interaction.followup.send(f"❌  Error: {exc}", ephemeral=True)
+            await self._show_back(interaction, f"❌  Error: {exc}")
             return
 
         # Notify all members
@@ -367,16 +413,18 @@ class CancelGroupModal(discord.ui.Modal):
         if board_cog:
             await board_cog.schedule_board_update()
 
-        await interaction.followup.send(
+        await self._show_back(
+            interaction,
             f"✅  **{self.group.title}** has been cancelled. All members have been notified.",
-            ephemeral=True,
         )
+
+    async def _show_back(self, interaction: discord.Interaction, content: str):
+        from .views import ResultView
+
+        state, owner_id = _modal_context(self, interaction)
+        view = ResultView(self.db, self.config, state, owner_id, destination="mygroups")
+        await _show_modal_result(self, interaction, content=content, embeds=[], view=view)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception):
         logger.exception("Modal error in CancelGroupModal")
-        try:
-            await interaction.response.send_message(
-                "❌  Something went wrong.", ephemeral=True
-            )
-        except discord.InteractionResponded:
-            pass
+        await _report_modal_error(interaction, "❌  Something went wrong.")

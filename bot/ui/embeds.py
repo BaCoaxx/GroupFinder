@@ -2,9 +2,10 @@
 
 import discord
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List, NamedTuple, Optional
 
 from ..models import Group, GroupStatus
+from .paging import PAGE_SIZE, paginate_groups
 
 # ── Colours ──────────────────────────────────────────────────────────────────
 
@@ -96,38 +97,65 @@ def _group_block(group: Group) -> str:
 
 # ── Board embed builders ──────────────────────────────────────────────────────
 
+class BoardRender(NamedTuple):
+    embeds: List[discord.Embed]
+    page: int
+    total_pages: int
+    total: int
+
+
 def build_board_embeds(
     groups: List[Group],
     icon_url: Optional[str] = None,
-) -> List[discord.Embed]:
+    *,
+    page: int = 0,
+    category: Optional[str] = None,
+) -> BoardRender:
+    """Build one page of the events board.
+
+    ``category`` is only set by the private dashboard. Leave it empty for the
+    public board so every category stays on the same chronological list.
+    """
+    shown, page, total_pages, total = paginate_groups(groups, page, category)
     now_ts = datetime.now(timezone.utc)
 
-    if not groups:
-        embed = discord.Embed(
-            description=(
+    if total == 0:
+        if category:
+            description = (
+                f"**No upcoming {category} events.**\n\n"
+                "Choose another category, or check back when a new group is created."
+            )
+            footer = f"No {category} events"
+        else:
+            description = (
                 "**No active groups right now.**\n\n"
                 "Use `/findgroup` to create one and recruit members for your activity.\n"
                 "Groups will appear here automatically once created."
-            ),
-            color=ACCENT,
-            timestamp=now_ts,
-        )
+            )
+            footer = "Use /findgroup to get started"
+        embed = discord.Embed(description=description, color=ACCENT, timestamp=now_ts)
         embed.set_author(name="Group Finder", icon_url=icon_url)
-        embed.set_footer(text="Use /findgroup to get started")
-        return [embed]
+        embed.set_footer(text=footer)
+        return BoardRender([embed], page, total_pages, total)
 
-    total = len(groups)
-    count_line = f"**{total} active {'group' if total == 1 else 'groups'}**"
+    noun = "group" if total == 1 else "groups"
+    if category:
+        count_line = f"**{total} {category} {noun}**"
+    else:
+        count_line = f"**{total} active {noun}**"
+
     blocks = []
-    for group in groups:
+    for group in shown:
         block = _group_block(group)
-        candidate = "\n\n".join([count_line, *blocks, block])
+        candidate = count_line + "\n\n" + f"\n{_RULE}\n\n".join([*blocks, block])
         if len(candidate) > _MAX_DESCRIPTION - 80:
             break
         blocks.append(block)
 
-    if len(blocks) < total:
-        count_line += f"\nShowing the next {len(blocks)}."
+    if total_pages > 1 and blocks:
+        start = page * PAGE_SIZE + 1
+        end = start + len(blocks) - 1
+        count_line += f"\nShowing {start}–{end} of {total}."
 
     embed = discord.Embed(
         description=count_line + "\n\n" + f"\n{_RULE}\n\n".join(blocks),
@@ -135,8 +163,12 @@ def build_board_embeds(
         timestamp=now_ts,
     )
     embed.set_author(name="Group Finder", icon_url=icon_url)
-    embed.set_footer(text="Last updated")
-    return [embed]
+    if category:
+        footer = f"Page {page + 1} of {total_pages} · {category} · Last updated"
+    else:
+        footer = f"Page {page + 1} of {total_pages} · Last updated"
+    embed.set_footer(text=footer)
+    return BoardRender([embed], page, total_pages, total)
 
 
 # ── Confirmation / notification embeds ───────────────────────────────────────

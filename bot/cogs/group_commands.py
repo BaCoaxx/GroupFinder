@@ -1,18 +1,19 @@
 """
 GroupCommands cog — slash commands.
 
-/groupfinder  — ephemeral hub menu (Create / Join / My Groups).
-                Only the caller sees it. The board in the channel is
-                a separate read-only display with no buttons.
+/groupfinder  — private dashboard (Create / Join / My Group) plus that
+                user's own paged events board. Only the caller sees it.
+                Navigation edits the same message.
 
-/showlist     — post the auto-updating board in the current channel.
-                The board is a plain embed with no interactive components.
+/showlist     — post the auto-updating public board in the current channel.
+                The board pages through every category, three events at a
+                time, and has no category filter.
                 Every channel that has had /showlist run will receive
                 automatic updates whenever groups change.
 
 /findgroup    — shortcut: go straight to Create Group.
 /joingroup    — shortcut: go straight to Join Group.
-/mygroups     — shortcut: go straight to My Groups.
+/mygroups     — shortcut: go straight to My Group.
 /groupinfo    — show full details and roster for a group by ID.
 """
 
@@ -23,9 +24,18 @@ from discord.ext import commands
 
 from ..database import Database
 from ..config import Config
-from ..models import GroupStatus
-from ..ui.views import CategorySelectView, GroupSelectView, MyGroupsView, GroupFinderHubView
 from ..ui.embeds import mygroups_embed
+from ..ui.paging import DashboardState
+from ..ui.views import (
+    CREATE_CONTENT,
+    HUB_CONTENT,
+    CategorySelectView,
+    GroupFinderHubView,
+    JoinView,
+    MyGroupsView,
+    filter_joinable,
+    icon_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,13 +55,22 @@ class GroupCommands(commands.Cog, name="GroupCommands"):
     @app_commands.guild_only()
     async def groupfinder(self, interaction: discord.Interaction):
         """
-        Sends an ephemeral hub with three buttons:
-          Create Group · Join Group · My Groups
-        The board in the channel is untouched.
+        Sends one ephemeral dashboard:
+          Create Group · Join Group · My Group
+        and a private copy of the events board.
+        The public board in the channel is untouched.
         """
-        view = GroupFinderHubView(db=self.db, config=self.config)
+        state = DashboardState()
+        view = await GroupFinderHubView.create(
+            self.db,
+            self.config,
+            state,
+            interaction.user.id,
+            icon_url(interaction.client),
+        )
         await interaction.response.send_message(
-            "**Group Finder**\nWhat would you like to do?",
+            content=HUB_CONTENT,
+            embeds=view.embeds,
             view=view,
             ephemeral=True,
         )
@@ -65,9 +84,9 @@ class GroupCommands(commands.Cog, name="GroupCommands"):
     @app_commands.guild_only()
     async def showlist(self, interaction: discord.Interaction):
         """
-        Posts a plain, button-free board embed in the current channel.
-        It will update automatically whenever groups change, just like the
-        main board in the designated Group Finder channel.
+        Posts the public board in the current channel.
+        Previous and Next update that message. It has no category filter,
+        and it refreshes automatically whenever groups change.
         """
         await interaction.response.defer(ephemeral=True, thinking=True)
 
@@ -99,9 +118,14 @@ class GroupCommands(commands.Cog, name="GroupCommands"):
         await self.start_findgroup(interaction)
 
     async def start_findgroup(self, interaction: discord.Interaction):
-        view = CategorySelectView(db=self.db, config=self.config)
+        view = CategorySelectView(
+            self.db,
+            self.config,
+            DashboardState(),
+            interaction.user.id,
+        )
         await interaction.response.send_message(
-            "**Create a Group**\nSelect the activity category:",
+            CREATE_CONTENT,
             view=view,
             ephemeral=True,
         )
@@ -118,24 +142,25 @@ class GroupCommands(commands.Cog, name="GroupCommands"):
 
     async def start_joingroup(self, interaction: discord.Interaction):
         groups = await self.db.get_active_groups()
-        user_group_ids = {
-            g.id for g in await self.db.get_user_active_groups(interaction.user.id)
-        }
-        joinable = [
-            g for g in groups
-            if g.status not in {GroupStatus.FULL, GroupStatus.STARTED}
-            and g.id not in user_group_ids
-        ]
+        mine = await self.db.get_user_active_groups(interaction.user.id)
+        joinable = filter_joinable(groups, mine)
+        view = JoinView(
+            joinable,
+            self.db,
+            self.config,
+            DashboardState(),
+            interaction.user.id,
+        )
 
         if not joinable:
             await interaction.response.send_message(
                 "There are no groups available to join right now.\n"
                 "Use `/groupfinder` → **Create Group** to start one!",
+                view=view,
                 ephemeral=True,
             )
             return
 
-        view = GroupSelectView(groups=joinable, db=self.db, config=self.config)
         await interaction.response.send_message(
             f"**Join a Group**\n{len(joinable)} group(s) available — select one below:",
             view=view,
@@ -155,16 +180,12 @@ class GroupCommands(commands.Cog, name="GroupCommands"):
     async def start_mygroups(self, interaction: discord.Interaction):
         groups = await self.db.get_user_active_groups(interaction.user.id)
         embed = mygroups_embed(groups, interaction.user.display_name)
-
-        if not groups:
-            await interaction.response.send_message(embed=embed, ephemeral=True)
-            return
-
         view = MyGroupsView(
-            groups=groups,
-            user_id=interaction.user.id,
-            db=self.db,
-            config=self.config,
+            groups,
+            interaction.user.id,
+            self.db,
+            self.config,
+            DashboardState(),
         )
         await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
